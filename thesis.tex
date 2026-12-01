@@ -45,9 +45,11 @@
   \large A Master's Thesis
 }
 \author{Adham Helmy \\ \small Supervisors: Prof. Mohamed Ashour \& Prof. Ayman El Badawy \\ \small Department of Computer Science}
-\date{June 2026}
+\date{November 2026}
 
 % ─────────────────────────────────────────────────────────────────────────────
+\setlength{\emergencystretch}{1.5em} % avoid overfull lines
+
 \begin{document}
 
 % ── Front matter ──────────────────────────────────────────────────────────────
@@ -62,10 +64,22 @@ trading, training open-source large language models to generate executable Pytho
 strategies via Group Relative Policy Optimisation (GRPO).
 We fine-tune Qwen2.5-7B, Qwen2.5-32B, and Llama-3.1-8B and evaluate their strategy generation
 performance and trading outcomes across 38 equities. 
-Our results demonstrate that fine-tuning significantly enhances model performance, 
-with an average increase of 82\% in strategy generation accuracy and a 250\% improvement in trading returns compared to base models. 
-These findings underscore the potential of reinforcement learning fine-tuning in aligning LLM outputs with complex financial objectives, 
-paving the way for more effective and adaptive algorithmic trading systems.
+Compared with their base models, the fine-tuned models show a mean relative increase of 82\% in
+execution-validity rate (the share of generated strategies that run without error) and of 250\% in
+the mean annualised return of valid strategies.
+These are observed differences from a single evaluation run per model, without a statistical test,
+measured in cost-free back-tests on 38 US equities with no live trading, and the training window
+overlaps most of the test period.
+A preliminary follow-up experiment addresses these weaknesses by training Ministral-3-8B and
+Qwen3.8-27B with a Jensen's-alpha reward and transaction costs and testing on 101 stocks never seen
+in training. It confirms the gain in execution validity on unseen stocks (17\% to 70\% and 64\% to
+74\%), and the share of all generated strategies that are profitable rises (2\% to 21\% and 40\%
+to 45\%). It does not yet confirm a gain in risk-adjusted performance: among strategies that trade,
+alpha did not improve and neither model beat buy-and-hold on average, with one of the two models
+evaluated at 40\% of its planned training.
+Overall, the results show that reinforcement fine-tuning against back-test rewards reliably teaches
+LLMs to produce executable trading code across five models; whether it also makes that code more
+profitable on unseen stocks remains open.
 \end{abstract}
 
 \tableofcontents
@@ -103,10 +117,11 @@ orders in order to grow investment capital. Approaches in this space broadly fal
 context of machine learning: \emph{prediction-based methods} and \emph{reinforcement learning-based methods}. 
 This thesis focuses on the latter, framing the problem as follows.
 
-Formally, given a financial instrument $s$ and a historical price series $\mathcal{D}_s = \{p_1, p_2, \ldots, p_T\}$, 
-the objective is to learn a policy $\pi_\theta$ that, conditioned on a prompt $p(s)$, generates an 
+Formally, consider a financial instrument $s$ with historical price series
+$\mathcal{D}_s = \{p_1, p_2, \ldots, p_T\}$. 
+The objective is to learn a policy $\pi_\theta$ that, conditioned on a prompt $p(s)$, generates an 
 executable trading strategy $o \sim \pi_\theta(\cdot \mid p(s))$ that maximises the expected annualised 
-return when evaluated on an out-of-sample period:
+return when evaluated on a later evaluation period:
 \begin{equation}
     \max_\theta \; \mathbb{E}_{s \sim \mathcal{S}}\bigl[R(\pi_\theta, s)\bigr]
 \end{equation}
@@ -115,22 +130,31 @@ and $\mathcal{S}$ is the set of target financial instruments.
 
 This thesis investigates the following research questions:
 \begin{enumerate}
-    \item[\textbf{RQ1}] Does Group Relative Policy Optimisation (GRPO) fine-tuning significantly improve a model's
-    ability to generate syntactically valid and executable trading strategies 
-    compared to its base counterpart?
-    \item[\textbf{RQ2}] Does fine-tuning improve the financial performance 
+    \item[\textbf{RQ1}] Does Group Relative Policy Optimisation (GRPO) fine-tuning improve a model's
+    execution-validity rate, i.e.\ the share of generated trading strategies that run
+    without error, compared to its base counterpart?
+    \item[\textbf{RQ2}] Does fine-tuning improve the financial performance
     of generated strategies in terms of annualised return and Sharpe ratio?
-    \item[\textbf{RQ3}] How does the effectiveness of GRPO fine-tuning 
-    vary across model families and parameter scales?
+    \item[\textbf{RQ3}] What differences in the effect of GRPO fine-tuning are observed between
+    the three models evaluated (Qwen2.5-7B, Qwen2.5-32B, and Llama-3.1-8B)?
 \end{enumerate}
+
+\noindent With one model per family and per size, RQ3 asks only about differences observed between
+these three models. It does not attempt to separate the effect of model family from that of
+parameter scale.
 
 \section{Research Gap}
 \label{sec:gap}
 
 Despite the rapid growth of research applying large language models (LLMs) to financial trading
 and investment tasks, existing studies primarily rely on standard pretrained or fine-tuned LLMs
-for prediction, sentiment analysis, or agent-based decision making. As far as our review
-indicates, little to no work explicitly either incorporates LLMs to generate executable trading strategies or employs GRPO or Reinforcement Learning with Verifiable Rewards (RLVR) to fine-tune them for this purpose.
+for prediction, sentiment analysis, or agent-based decision making. The individual components
+used in this thesis do exist in prior work: LLMs have generated executable code that is then
+back-tested \cite{wang2024quantagent, wang2023alphagpt}, and LLM weights have been updated with
+reinforcement learning from market signals \cite{saqur2024, ding2023, koa2024explainable}.
+As far as our review indicates, however, no prior work combines all three of
+(i)~GRPO fine-tuning, (ii)~generation of executable Backtrader strategy code, and
+(iii)~back-test returns used as the reward (see \cref{tab:related-work}).
 
 \section{Contributions}
 \label{sec:contributions}
@@ -138,12 +162,17 @@ indicates, little to no work explicitly either incorporates LLMs to generate exe
 The contributions of this thesis are as follows:
 
 \begin{itemize}
-  \item We introduce a novel framework for trading strategy generation using large language models.
-  \item We develop a backtesting environment to evaluate the trading strategies generated by LLMs on historical market data.
-  \item We apply the GRPO algorithm to specialise a language
-        model for trading strategy generation.
-  \item We conduct empirical comparisons across multiple models and benchmarks, demonstrating the effectiveness of our
-        approach in enhancing model performance on the strategy generation tasks.     
+  \item We integrate three existing components into a single training loop: GRPO fine-tuning,
+        generation of executable Backtrader strategy code, and rewards computed from back-test
+        returns. Each component exists separately in prior work; the contribution is their
+        combination (\cref{tab:related-work}).
+  \item We develop a back-testing environment that executes LLM-generated strategies on
+        historical market data and maps the outcome to a scalar reward.
+  \item We report empirical comparisons of three fine-tuned models against their base
+        counterparts, measured in cost-free back-tests on 38 US equities.
+  \item We test whether these gains hold in a stricter, preliminary follow-up experiment with two
+        further models, on 101 stocks never seen in training and after transaction costs. The gain
+        in execution validity holds; the gain in risk-adjusted returns is not yet confirmed.
   \end{itemize}
 
 \section{Thesis Outline}
@@ -156,8 +185,9 @@ algorithmic trading and portfolio management.
 systems and reinforcement fine-tuning methods.
 \Cref{ch:method} presents the GRPO algorithm and motivates each design decision in our
 proposed framework.
-\Cref{ch:experiments} describes the experimental setup and presents the results, comparing our approach against several industry
-benchmarks and frameworks from the literature.
+\Cref{ch:experiments} describes the experimental setup and presents the results, comparing each
+fine-tuned model with its base model and placing the results alongside figures reported in the literature.
+\Cref{app:repro} lists the details needed to reproduce the experiments.
 Finally, \cref{ch:conclusion} offers conclusions, reflections, and directions for future work.
 
 % ── Chapter 2 – Background ───────────────────────────────────────────────────
@@ -208,7 +238,7 @@ decision. Critically, higher prediction accuracy does not guarantee higher retur
 \label{sec:rl}
 
 Following AlphaGo's \cite{silver2016mastering} defeat of the top human player in the game
-of Go, deep reinforcement learning gained significant attention from the research community.
+of Go, deep reinforcement learning gained wide attention from the research community.
 In reinforcement learning \cite{sutton2018rl}, an agent sequentially interacts with its
 environment with the goal of maximising cumulative reward. In the context of financial
 trading, the environment is the stock market and the reward is some measure of investment
@@ -262,7 +292,7 @@ actions and the critic evaluates them, providing a lower-variance signal for pol
 The advancement of Large Language Models (LLMs) has revolutionised natural language
 processing and demonstrated remarkable potential across a wide range of domains, including
 healthcare \cite{mehandru2024evaluating}, education \cite{zhang2024simulating}, and the financial
-sector, which has attracted particularly significant research interest.
+sector, which has attracted particularly strong research interest.
 
 Since the public release of ChatGPT \cite{achiam2023gpt4}, research into LLM applications in stock and equity
 markets has grown rapidly. A comprehensive survey \cite{jadhav2025llmequity} of 84
@@ -271,7 +301,7 @@ sentiment analysis, automated trading, investment analysis, portfolio management
 management, financial data generation, and benchmarking.
 
 \paragraph{Stock price forecasting.}
-A significant body of work centres on predicting stock prices. Several studies
+A large body of work centres on predicting stock prices. Several studies
 \cite{ni2024,ding2023,guo2024hauptmann,lopezlira2023}
 integrate qualitative information---such as news and analyst reports---into their forecasting
 pipelines, while \cite{valeyre2024,wang2024ts,wang2024b} focus on
@@ -371,7 +401,7 @@ Debating among LLMs which has proven to be an effective method to enhance the re
 \paragraph{Reinforcement Learning Driven.}
 
 Reinforcement learning methods, have proven effective in aligning LLM outputs with expected behaviours \cite{ouyang2022instructgpt, lee2023rlaif}.
-Backtesting provides a cost-effective method for generating high-quality feedback on trading decisions that can serve as rewards.
+Back-testing provides a cheap, measurable feedback signal on trading decisions that can serve as a reward.
 \cite{koa2024explainable} proposed leveraging reinforcement learning with memorisation and reflection modules, utilising a series of predictions derived from financial market history to refine predictions in real-world markets.
 \cite{ding2023} developed a RL-based framework, where an LLM is used to generate embeddings from news headlines, which are then projected into the stock feature space.
 
@@ -400,7 +430,7 @@ including robo-advisory and sentiment analysis for algorithmic trading using LoR
 with inherent feedback from the market, dubbed Reinforcement Learning with Stock Prices (RLSP). 
 Parameter efficient finetuning (PEFT) aims to reduce the computational and memory costs
 associated with finetuning large models.
-LoRA \cite{hu2021lora} and QLoRA \cite{dettmers2023qlora}  are parameter-efficient fine-tuning methods that enable the adaptation of large models with a significantly reduced number of trainable parameters, 
+LoRA \cite{hu2021lora} and QLoRA \cite{dettmers2023qlora}  are parameter-efficient fine-tuning methods that enable the adaptation of large models with a much smaller number of trainable parameters, 
 making it feasible to fine-tune large LLMs on limited computational resources.
 
 Reinforcement Fine-Tuning (RFT) adapts a pretrained language model using a scalar feedback
@@ -428,6 +458,40 @@ news embeddings with stock feature representations through iterative RL-driven w
 \cite{koa2024explainable} introduces the Summarize-Explain-Predict (SEP) framework, which
 applies PPO to fine-tune an LLM to generate self-reflective explanations for past stock
 movements, improving both prediction accuracy and portfolio construction performance.
+
+\section{Positioning of This Work}
+\label{sec:positioning}
+
+\Cref{tab:related-work} compares the work most closely related to ours along the three dimensions
+that define our approach: whether the LLM's weights are updated with reinforcement learning,
+whether the LLM outputs executable code, and whether back-test results are used as feedback.
+Some prior work covers one or two of these dimensions. The approach in this thesis combines all three.
+
+\begin{table}[htbp]
+  \centering
+  \caption{Comparison of related work. ``RL weight updates'' means the LLM's parameters are
+  updated by a reinforcement learning objective (as opposed to RL used as a separate module or
+  memory-based refinement).}
+  \label{tab:related-work}
+  \footnotesize
+  \begin{tabular}{p{2.9cm}p{2.3cm}p{2.6cm}p{2.0cm}p{1.7cm}p{1.7cm}}
+    \toprule
+    Work & LLM role & Output & RL weight updates & Executable code & Back-test feedback \\
+    \midrule
+    FinMem \cite{yu2023finmem}           & Trader (reflection) & Trade decisions        & No              & No  & Via memory \\
+    TradingGPT \cite{li2023tradinggpt}   & Trader (debate)     & Trade decisions        & No              & No  & Via memory \\
+    FinAgent \cite{zhang2024finagent}    & Trader (multimodal) & Trade decisions        & No              & No  & Via reflection \\
+    FinGPT \cite{liu2023fingpt}          & Adapted LLM         & Sentiment, advice      & RLSP (LoRA)     & No  & No \\
+    RLMF \cite{saqur2024}                & Trader              & Market predictions     & Yes             & No  & Market prices \\
+    SCRL \cite{ding2023}                 & Feature encoder     & News embeddings        & Yes (PPO)       & No  & No \\
+    SEP \cite{koa2024explainable}        & Explainer           & Explanations, predictions & Yes (PPO)    & No  & No \\
+    QuantAgent \cite{wang2024quantagent} & Alpha miner         & Alpha scripts          & No              & Yes & Yes \\
+    Alpha-GPT \cite{wang2023alphagpt}    & Alpha miner         & Alpha factors          & No              & Yes & Yes \\
+    \midrule
+    \textbf{This thesis}                 & Strategy generator  & Backtrader strategy class & Yes (GRPO)   & Yes & Yes (reward) \\
+    \bottomrule
+  \end{tabular}
+\end{table}
 
 % ── Chapter 4 – Methodology ──────────────────────────────────────────────────
 \chapter{Methodology}
@@ -533,10 +597,11 @@ normalisation replaces the critic network with a statistical estimate derived di
 from the reward function, requiring no additional learned components.
 
 RLVR is particularly well-suited to tasks with easily verifiable solutions, such as
-mathematics and code generation. Although financial strategy evaluation is more nuanced,
-it is nonetheless \emph{verifiable}: a generated strategy either produces positive
-returns when back-tested or it does not. This makes GRPO an appropriate training
-algorithm for our setting.
+mathematics and code generation. Financial strategy evaluation is different: a back-test
+return is not a correct answer, and a strategy that is profitable on historical data is not
+guaranteed to be profitable in the future. The back-test return is, however, \emph{measurable}.
+It is computed automatically and deterministically for any strategy that runs, without a learned
+reward model. This makes GRPO a practical training algorithm for our setting.
 
 \begin{figure}[htbp]
   \centering
@@ -746,10 +811,13 @@ The training process was monitored using Weights \& Biases \cite{wandb2024}, whi
 \section{Dataset}
 The proposed method was trained on historical stock prices of 38 US stocks,
 the 30 constituents of the Dow Jones Industrial Average (DJIA) index as of December 2021,
-in addition to 8 additional stocks AMZN, COIN, GE, GOOGL, NFLX, NIO, TSLA, UVV, over the period from 2012-01-01 to 2021-12-31 (or from each stock's listing date where later, as for NIO and COIN).
-The data was sourced from Alpha Vantage \cite{alphavantage2024}, a provider of free stock APIs.
+in addition to 8 additional stocks AMZN, COIN, GE, GOOGL, NFLX, NIO, TSLA, UVV, over the period from 2016-01-01 to 2024-12-31 (or from each stock's listing date where later, as for COIN).
+The data was sourced from the Alpaca Market Data API \cite{alpaca2024} as daily bars, adjusted for splits and dividends.
 The data was preprocessed to ensure compatibility with the Backtrader framework. 
 The testing dataset spans from 2022-01-01 to 2025-12-31, to evaluate model performance and from 2022-06-01 to 2024-01-01 to compare against several baselines and benchmarks from the literature.
+The training window therefore overlaps the first three years (2022--2024) of the test period, and
+the same 38 tickers are used for training and testing: only 2025 is strictly out of sample.
+The follow-up experiment in \cref{sec:followup} removes both overlaps.
 \section{Evaluation Metrics}
 We employ a widely used set of financial performance metrics to evaluate the generated trading
 strategies and compare against several baselines from the literature.
@@ -846,10 +914,13 @@ The effective group size $G = 16$ is the product of gradient accumulation steps
 
 \section{Results \& Comparisons}
 \label{sec:results}
-The training curves for each fine-tuned model are shown below, illustrating the loss and mean reward progression over 500 GRPO steps. 
-We observe an increase in reward and training loss for all models, indicating that the model is learning to generate strategies that yield higher rewards.
-In GRPO and RL fine-tuning generally, the loss function is not measuring error on a fixed target — it's measuring the magnitude of policy updates. 
-Therefore a rising training loss, indicates model is improving, because the model is being pushed further from its reference policy to capture better rewards.
+The training curves for each fine-tuned model are shown below, plotting the logged loss and mean
+training reward over 500 GRPO steps. Mean training reward increases for all three models.
+The logged loss also rises. This is not evidence of improvement: in GRPO the group-normalised
+advantages average to zero within each group, so the logged loss is dominated by the KL-divergence
+term and mainly tracks how far the policy has drifted from the base model. We therefore judge
+progress by the training reward and, more importantly, by the held-out evaluation in
+\cref{sec:strategy-gen}, not by the loss.
 
 \begin{figure}[htbp]
   \centering
@@ -903,29 +974,33 @@ Therefore a rising training loss, indicates model is improving, because the mode
 \end{figure}
 
 \subsection{Strategy Generation Performance}
+\label{sec:strategy-gen}
 
 To evaluate the performance of our training method, we compare our fine-tuned models against their base model counterpart,
-to assess the improvement in strategy generation performance. 
-We evaluate the models on 38 stocks, with 10 back-testing episodes per stock, 
+to assess the improvement in strategy generation performance.
+We evaluate the models on 38 stocks, with 10 back-testing episodes per stock,
 resulting in a total of 380 test instances per model. Valid strategies include all strategies that executed
-without error (profitable, loss-making, and no-trade). Prof.\% is profitable strategies
-as a fraction of all 380 instances.
+without error (profitable, loss-making, and no-trade). The \emph{execution-validity rate}
+(Exec.-valid\,\%) is the number of valid strategies as a fraction of all 380 instances.
+Prof.\% is profitable strategies as a fraction of all 380 instances.
 Mean Ret., Sharpe, and Ann.\ are the mean cumulative return, Sharpe ratio, and annualised
 return of a model's valid strategies. $\Delta$\,Prof.\% and $\Delta$\,Ann.\% are the
 relative percentage increases of the fine-tuned model over its base counterpart
 (computed as $(\text{FT}-\text{base})/|\text{base}|\times 100$ on the raw counts where applicable).
 
 \Cref{tab:model-comparison} summarises the strategy generation performance of each fine-tuned
-model against its base counterpart, evaluated over 38 stocks. We notice a significant improvement for all models across all metrics, 
-except for the decrease in mean Sharpe ratio for the fine-tuned Llama-3.1-8B model, which is likely due to the fact that the model is still largely unable to generate profitable strategies, as evidenced by the negative annualised return and low profitable rate.
-We also note that LLM-based benchmark strategies from the literature, 
-use a variety of data sources such as financial news, social media and earnings reports among others, 
-while our models only use quantitative data giving LLM-based benchmark strategies a structural information advantage.
-The fine-tuned Qwen2.5-32B model achieves the highest profitable rate (62.1\%) and mean return
-(37.30\%) among all models, followed closely by Qwen2.5-7B (fine-tuned) at 58.9\% profitable and a
-mean return of 31.55\%.  Both fine-tuned Qwen models substantially outperform their base counterparts.
-The Llama-3.1-8B fine-tuned model shows modest gains over its base model in valid strategy
-generation but remains largely unable to produce profitable strategies.
+model against its base counterpart, evaluated over 38 stocks. Every fine-tuned model scores higher
+than its base model on every metric, with one exception: the mean Sharpe ratio of Llama-3.1-8B
+falls from $-4.62$ to $-5.04$. This model's annualised return stays negative and its profitable
+rate stays low, so most of its valid strategies still lose money.
+All figures are point estimates from a single evaluation run per model. No statistical
+significance test was performed, so the differences should be read as observed differences only.
+The fine-tuned Qwen2.5-32B model has the highest profitable rate (62.1\%) and mean return
+(37.30\%) of all six models, followed by fine-tuned Qwen2.5-7B (58.9\% profitable, mean
+return 31.55\%). Both fine-tuned Qwen models score above their base models on every metric in
+\cref{tab:model-comparison}.
+The fine-tuned Llama-3.1-8B model has a higher execution-validity rate than its base model
+but still produces few profitable strategies.
 
 \begin{table}[htbp]
   \centering
@@ -934,7 +1009,7 @@ generation but remains largely unable to produce profitable strategies.
   \resizebox{\textwidth}{!}{%
   \begin{tabular}{lrrrrrrrrrr}
     \toprule
-    Model & Valid & Prof. & Valid.\,(\%) & Mean Ret.\,(\%) & Sharpe & Ann.\,(\%) & Prof.\,\% & $\Delta$\,Valid\,\% & $\Delta$\,Prof.\,\% & $\Delta$\,Ann.\,(\%) \\
+    Model & Valid & Prof. & Exec.-valid\,(\%) & Mean Ret.\,(\%) & Sharpe & Ann.\,(\%) & Prof.\,\% & $\Delta$\,Exec.-valid\,\% & $\Delta$\,Prof.\,\% & $\Delta$\,Ann.\,(\%) \\
     \midrule
     Llama-3.1-8B (base)         &  38 &  12 & 10   & 0.84  & -4.62 &  -2.18 &  3.2 & —        & —        & —        \\
     Llama-3.1-8B (fine-tuned)   & 124 &  68 & 32.6 & 2.17  & -5.04 &  -1.68 & 17.9 & $+$226.3 & $+$466.7 & $+$22.9  \\
@@ -951,8 +1026,13 @@ generation but remains largely unable to produce profitable strategies.
 
 \subsection{Per-Asset Performance Comparison}
 
-We also compare against the baselines and benchmarks from the literature, as outlined in \cref{sec:baselines}, 
-to contextualise our results within the broader landscape of financial trading strategies.
+We place our results alongside the baselines and benchmarks from the literature outlined in
+\cref{sec:baselines}. \Cref{tab:per-asset-comparison} is provided as \emph{context only}. It is
+not evidence that any method is better than another, for three reasons. First, the baseline
+figures are copied from \cite{zhang2024finagent} and were not reproduced under our back-testing
+setup. Second, the LLM-based baselines use additional inputs such as news, social media and
+earnings reports, whereas our models see only price data. Third, our back-tests are cost-free and
+no significance test was applied.
 \Cref{tab:per-asset-comparison} reports per-asset trading performance (ARR\%, Sharpe Ratio, MDD\%)
 for our best fine-tuned models alongside representative baselines drawn from the FinAgent
 benchmark \cite{zhang2024finagent}.
@@ -962,7 +1042,7 @@ Entries marked ``—'' indicate the model produced no valid strategy for that as
 
 \begin{table}[htbp]
   \centering
-  \caption{Per-asset trading performance: Baseline figures are taken from \cite{zhang2024finagent}. Best ARR and SR per asset in \textbf{bold}.}
+  \caption{Per-asset trading performance, for context only; this table does not show that any method outperforms another. Baseline figures are taken from \cite{zhang2024finagent} and were not reproduced under our setup. Highest ARR and SR per asset in \textbf{bold}.}
   \label{tab:per-asset-comparison}
   \resizebox{\textwidth}{!}{%
   \begin{tabular}{llrrrrrrrrrrrrrrr}
@@ -996,34 +1076,269 @@ Entries marked ``—'' indicate the model produced no valid strategy for that as
   \end{tabular}}
 \end{table}
 
+\section{Preliminary Follow-up Experiment: Unseen Stocks with Transaction Costs}
+\label{sec:followup}
+
+The main experiment has three weaknesses: the training window overlaps the test period, the test
+stocks are the training stocks, and the back-tests are cost-free. We therefore ran a second,
+stricter experiment with two further models, Ministral-3-8B-Instruct and Qwen3.8-27B. The Qwen2.5
+and Llama models were not retrained under this protocol for lack of compute, and one of the two
+runs was evaluated before training finished, so the results of this section are preliminary.
+
+\paragraph{Setup.} The pipeline (prompt, Backtrader back-tester, Alpaca daily data) is the same as
+in the main experiment, with the following changes.
+\begin{itemize}
+  \item \textbf{Training data:} about 340 large- and mid-cap US stocks, none of which is a test
+        stock, over 2016--2021 and its two halves (2016--2018, 2019--2021).
+  \item \textbf{Test data:} the 101 constituents of the S\&P~100 and the Dow Jones Industrial
+        Average as of January 2022 (point-in-time), over 2022-01-01 to 2025-12-31, with 4 sampled
+        strategies per stock and model (404 per model). The test window and stocks were not used
+        for any design decision.
+  \item \textbf{Reward:} Jensen's alpha of the strategy against buy-and-hold of the same stock
+        (annualised, capped at 50\,\%/yr), after transaction costs of 1\,bp commission plus
+        2\,bp slippage per side. Strategies that do not trade receive the lowest reward.
+  \item \textbf{GRPO:} 8 completions per prompt, gradient accumulation 8, rewards scaled over the
+        batch, learning rate $5\times10^{-6}$, LoRA rank 32. The evaluated adapters are the
+        checkpoints available on the model hub when evaluation started: step 490 of 500 for
+        Ministral-3-8B and step 120 of 300 for Qwen3.8-27B.
+\end{itemize}
+
+\paragraph{Results.} \Cref{tab:followup} reports the results. Exec.-valid\,\% follows the definition
+in \cref{sec:strategy-gen} (strategy ran without error, including no-trade strategies); Traded\,\% is
+the share that also placed at least one trade, and Prof.\,\% is the share of all 404 strategies
+that are profitable, as in \cref{tab:model-comparison}. The remaining columns are computed over
+traded strategies only, after transaction costs, with 95\% bootstrap confidence intervals in brackets.
+
+\begin{table}[htbp]
+  \centering
+  \caption{Preliminary follow-up experiment on 101 unseen stocks, 2022--2025, after transaction costs
+  (404 sampled strategies per model). The first three columns are shares of all 404 strategies; the
+  remaining columns are over traded strategies only, with 95\% bootstrap confidence intervals in brackets.}
+  \label{tab:followup}
+  \resizebox{\textwidth}{!}{%
+  \begin{tabular}{lrrrrrrrr}
+    \toprule
+    Model & Exec.-valid\,(\%) & Traded\,(\%) & Prof.\,(\%) & Prof.\ of traded\,(\%) & Beat B\&H\,(\%) & Ann.\,(\%) & Alpha\,(\%/yr) & Sharpe \\
+    \midrule
+    Ministral-3-8B (base)       & 17.3 &  4.0 &  2.2 & 56.2 & 37.5 & 1.95 [0.45, 3.58] & 1.46 [$-$0.53, 4.19] & $-$0.14 \\
+    Ministral-3-8B (fine-tuned) & 70.3 & 36.4 & 20.8 & 57.1 & 38.1 & 2.55 [1.35, 3.82] & 0.15 [$-$0.49, 0.84] & $-$0.30 \\
+    \addlinespace
+    Qwen3.8-27B (base)          & 63.6 & 57.4 & 40.1 & 69.8 & 58.2 & 9.65 [7.63, 11.95] & 1.79 [1.20, 2.39] & 0.30 \\
+    Qwen3.8-27B (fine-tuned)    & 73.8 & 65.6 & 45.3 & 69.1 & 49.4 & 7.18 [5.37, 9.08] & 0.77 [$-$0.23, 1.65] & 0.23 \\
+    \bottomrule
+  \end{tabular}}
+\end{table}
+
+The gain in execution validity carries over to unseen stocks: the share of strategies that run
+rose from 17.3\% to 70.3\% for Ministral-3-8B and from 63.6\% to 73.8\% for Qwen3.8-27B, and the
+share that actually trade rose from 4.0\% to 36.4\% and from 57.4\% to 65.6\%. As a result, the
+share of all generated strategies that are profitable after costs also rose, from 2.2\% to 20.8\%
+for Ministral-3-8B (9 to 84 strategies) and from 40.1\% to 45.3\% for Qwen3.8-27B (162 to 183).
+In this sense a fine-tuned model returns a usable, profitable strategy more often per prompt.
+
+The quality of the strategies that do trade did not improve. For Ministral-3-8B, the profitable
+rate and annualised return of traded strategies are almost unchanged and alpha fell from 1.46 to
+0.15\,\%/yr; the base figures rest on only 16 traded strategies, so their intervals are wide and
+overlap those of the fine-tuned model. For Qwen3.8-27B, annualised return fell from 9.65\% to
+7.18\%, alpha from 1.79 to 0.77\,\%/yr, and the share of strategies that beat buy-and-hold from
+58.2\% to 49.4\%. After fine-tuning, neither model's mean alpha is distinguishable from zero, and
+both lag buy-and-hold on average (mean annualised buy-and-hold return 9.2\% and 11.6\% on the
+respective traded stocks). Most of the shortfall comes from the bull years 2023--2025; in the 2022
+bear market the generated strategies beat buy-and-hold on average, largely by holding less stock.
+
+These results are preliminary for two reasons. First, the Qwen3.8-27B adapter was evaluated after
+only 120 of 300 planned steps (40\%), when its mean training reward had not yet risen, so its fall
+in alpha may reflect an undertrained policy rather than the final effect of fine-tuning.
+Second, each model was trained once, and the models differ from those of the main experiment.
+Taken together, the gain in producing working code is robust across both experiments and all five
+models. The return gains of the main experiment are not yet confirmed on unseen stocks, and the
+overlap between its training and test data remains a possible explanation for part of them.
+
 % ── Chapter 6 – Conclusion ───────────────────────────────────────────────────
 \chapter{Conclusion}
 \label{ch:conclusion}
 
 \section{Summary}
 
-In this thesis, we explored the application of Group Relative Policy Optimisation (GRPO) to train large language models for financial trading strategy generation. 
-We implemented a training pipeline that prompts the model to generate Backtrader-compatible trading strategies, evaluates them via back-testing, and assigns rewards based on their performance. 
-Our experiments demonstrated that GRPO fine-tuning significantly improves the model's ability to generate valid and profitable trading strategies compared to its base counterparts. 
-The fine-tuned models achieved the highest profitable rate and mean return among all models tested. 
-Our results suggest that reinforcement fine-tuning with GRPO is an effective method for aligning large language models with complex, domain-specific objectives such as financial trading strategy generation.
+In this thesis, we applied Group Relative Policy Optimisation (GRPO) to fine-tune large language
+models that generate trading strategies. Our training pipeline prompts the model for a
+Backtrader strategy class, back-tests it, and uses the outcome as the reward.
+The answers to the research questions below are based on cost-free back-tests of 38 US equities,
+from a single evaluation run per model with no statistical significance test, and involve no
+live or paper trading. The training window of these runs overlaps the test period, so each answer
+is set against the stricter, preliminary follow-up experiment (\cref{sec:followup}).
+
+\paragraph{RQ1 (execution validity).} Yes, for all three models. The execution-validity rate
+rose from 10.0\% to 32.6\% for Llama-3.1-8B, from 75.0\% to 88.9\% for Qwen2.5-7B, and from 93.9\%
+to 97.6\% for Qwen2.5-32B (\cref{tab:model-comparison}). The follow-up experiment confirms this
+on unseen stocks and with transaction costs (17.3\% to 70.3\% for Ministral-3-8B, 63.6\% to
+73.8\% for Qwen3.8-27B; \cref{tab:followup}).
+
+\paragraph{RQ2 (financial performance).} Yes for both Qwen models, partly for Llama. The mean
+annualised return of valid strategies rose from 1.30\% to 6.98\% (Qwen2.5-7B) and from 2.35\% to
+9.20\% (Qwen2.5-32B), and the mean Sharpe ratio rose from negative to slightly positive for both.
+For Llama-3.1-8B the annualised return became less negative ($-2.18\%$ to $-1.68\%$), but the
+Sharpe ratio fell ($-4.62$ to $-5.04$). Set alongside the per-asset figures reported in the
+literature (\cref{tab:per-asset-comparison}), the fine-tuned models' returns are above buy-and-hold
+on some assets and below it on others, and below FinAgent on all five. That comparison is context
+only: those figures come from a different setup.
+The preliminary follow-up experiment gives a mixed picture on unseen stocks and after costs
+(\cref{tab:followup}): the share of all generated strategies that are profitable rose (2.2\% to
+20.8\% and 40.1\% to 45.3\%), but among strategies that trade, alpha did not improve and neither
+model beat buy-and-hold on average. The answer to RQ2 is therefore yes in the main experiment, but
+not yet confirmed on unseen stocks; a completed training run of Qwen3.8-27B and a rerun of the
+main experiment's models under the stricter protocol are needed to settle it.
+
+\paragraph{RQ3 (differences between the three models).} The model with the weakest base,
+Llama-3.1-8B, showed the largest relative gain in execution validity but was the only one that
+remained unprofitable on average. Qwen2.5-7B showed the largest relative gain in annualised return.
+Qwen2.5-32B reached the highest absolute levels on every metric but had the smallest relative gains,
+consistent with a ceiling effect. Because we evaluated only one model per family and per size,
+these are differences between three specific models; they do not isolate an effect of model family
+or of parameter scale.
 
 \section{Limitations}
 
-While our approach shows promise, there are several limitations to consider. 
-First, the reward function is relatively simple and may not capture all relevant aspects of strategy performance, such as risk-adjusted returns or drawdown characteristics. 
-Second, the back-testing environment is based on historical data, which may not fully reflect real-world market conditions or account for factors like slippage and transaction costs. 
-Third, our training process is computationally intensive, which limited our capacity to experiment with larger models or longer training durations.
-Fourth, the fine-tuned models often converge on similar indicator-based strategies, as reflected in the near-identical per-asset results of the two Qwen models; the diversity of generated strategies therefore remains an open question.
+The results above should be read with the following limitations in mind.
+First, the back-tests of the main experiment are cost-free: they include no transaction costs,
+slippage, or market impact, all of which would lower the reported returns.
+Second, in the main experiment the same 38 tickers appear in training and testing, and the
+training window (2016--2024) overlaps the test window (2022--2025); only 2025 is strictly out of
+sample. The follow-up experiment addresses both points, but with different models, so the main
+experiment's three models were never evaluated on unseen stocks.
+Third, there is no live or paper trading; all results are historical simulations.
+Fourth, each model was trained once, from a single seed, so run-to-run variance is unknown; the
+main experiment also has no statistical significance test.
+Fifth, the reward of the main experiment is the raw annualised return, which does not capture
+risk or performance relative to buy-and-hold.
+Sixth, our training process is computationally intensive, which limited our capacity to experiment
+with larger models or longer training durations; in the follow-up experiment, Qwen3.8-27B was
+evaluated after only 120 of 300 planned steps.
+Seventh, the fine-tuned models often converge on similar indicator-based strategies, as reflected in the near-identical per-asset results of the two Qwen models; the diversity of generated strategies therefore remains an open question.
 Finally, while GRPO simplifies the training pipeline by removing the need for a value model and learned reward model, it may still require careful tuning of hyperparameters and sufficient sampling to ensure stable training.
 
 \section{Future Work}
 
 Future research could explore more sophisticated reward functions that incorporate additional performance metrics or risk measures.
-Enhancing the back-testing environment to include more realistic market conditions, such as incorporating transaction costs, could provide a more accurate assessment of strategy performance. 
+The most direct next step is to retrain the Qwen2.5 and Llama models under the protocol of the follow-up experiment (unseen test stocks, transaction costs, Jensen's-alpha reward), with several seeds, so that the two experiments can be compared model for model. 
 Experimenting with larger models or longer training durations could further improve the model's ability to generate profitable strategies.
 Additionally, investigating alternative RLHF algorithms, such as DPO or GSPO, could provide insights into the most effective training methods for this task. 
 Finally, applying this framework to multi-asset strategies or incorporating additional data sources, such as news sentiment or macroeconomic indicators, could further enhance the model's trading capabilities.
+
+% ── Appendix ─────────────────────────────────────────────────────────────────
+\appendix
+\chapter{Reproducibility}
+\label{app:repro}
+
+This appendix collects the settings needed to reproduce the main experiment in \cref{ch:experiments};
+the settings of the follow-up experiment are given in \cref{sec:followup}.
+Values are taken from the logged training configurations (Weights \& Biases) and the evaluation code.
+
+\section{Hardware and Software}
+
+\begin{table}[htbp]
+  \centering
+  \caption{Hardware and library versions.}
+  \label{tab:repro-software}
+  \begin{tabular}{ll}
+    \toprule
+    Component & Version / specification \\
+    \midrule
+    GPU                 & 1 $\times$ NVIDIA A100, 80\,GB \\
+    CUDA                & 12.8 \\
+    Python              & 3.12 \\
+    PyTorch             & 2.8.0 \\
+    Unsloth             & 2026.4.8 \\
+    TRL                 & 0.22.2 \\
+    Transformers        & 5.0.0 \\
+    PEFT                & 0.18.1 \\
+    Backtrader          & 1.9.78.123 \\
+    Weights \& Biases   & 0.26.1 \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\section{Models}
+Base checkpoints are the code-specialised Qwen2.5-Coder-7B-Instruct and
+Qwen2.5-Coder-32B-Instruct (referred to as Qwen2.5-7B and Qwen2.5-32B in the main text) and Llama-3.1-8B-Instruct, loaded in
+4-bit NF4 precision via Unsloth. \Cref{tab:repro-models} lists the Hugging Face identifiers of the
+base checkpoints and of the trained LoRA adapters.
+
+\begin{table}[htbp]
+  \centering
+  \small
+  \caption{Hugging Face identifiers of base checkpoints and trained LoRA adapters.}
+  \label{tab:repro-models}
+  \begin{tabular}{ll}
+    \toprule
+    Model & Hugging Face identifier \\
+    \midrule
+    Qwen2.5-7B (base)       & \texttt{unsloth/Qwen2.5-Coder-7B-Instruct} \\
+    Qwen2.5-7B (adapter)    & \texttt{adhamhelmy/qwen2.5-coder-7b-instruct-v1-500} \\
+    Qwen2.5-32B (base)      & \texttt{unsloth/qwen2.5-coder-32b-instruct-bnb-4bit} \\
+    Qwen2.5-32B (adapter)   & \texttt{adhamhelmy/qwen2.5-coder-32b-instruct-v1-500} \\
+    Llama-3.1-8B (base)     & \texttt{unsloth/meta-llama-3.1-8b-instruct-unsloth-bnb-4bit} \\
+    Llama-3.1-8B (adapter)  & \texttt{adhamhelmy/meta-llama-3.1-8b-instruct-v1-500} \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\section{Training Hyperparameters}
+
+\begin{table}[htbp]
+  \centering
+  \caption{GRPO training hyperparameters (all models).}
+  \label{tab:repro-hparams}
+  \begin{tabular}{ll}
+    \toprule
+    Hyperparameter & Value \\
+    \midrule
+    Training steps                  & 500 \\
+    Learning rate                   & $5 \times 10^{-6}$ \\
+    Learning-rate schedule / warm-up & Linear, 10\% warm-up (50 steps) \\
+    Optimiser                       & AdamW (8-bit) \\
+    Weight decay                    & 0.01 \\
+    Gradient accumulation steps     & 8 \\
+    Generations per prompt          & 2 \\
+    Group size $G$                  & 16 \\
+    KL coefficient $\beta$          & 0.001 \\
+    Clip ratio $\varepsilon$        & 0.2 \\
+    Max sequence length             & 2048 \\
+    Max completion length           & 511 tokens \\
+    Sampling temperature (training) & 1.0 \\
+    Sampling temperature (evaluation) & 1.0 \\
+    Quantisation                    & 4-bit \\
+    LoRA rank / alpha               & 32 / 64 \\
+    LoRA target modules             & q, k, v, o, gate, up, down projections \\
+    Random seed                     & 3407 \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\section{Data and Back-Testing}
+
+\begin{table}[htbp]
+  \centering
+  \caption{Data and back-test configuration.}
+  \label{tab:repro-backtest}
+  \begin{tabular}{lp{8.5cm}}
+    \toprule
+    Setting & Value \\
+    \midrule
+    Data source                & Alpaca Market Data API \cite{alpaca2024} \\
+    Bar frequency / price adjustment & Daily bars, split- and dividend-adjusted \\
+    Universe                   & 30 DJIA constituents (Dec.\ 2021) + AMZN, COIN, GE, GOOGL, NFLX, NIO, TSLA, UVV \\
+    Training period            & 2016-01-01 to 2024-12-31 \\
+    Evaluation period          & 2022-01-01 to 2025-12-31 \\
+    Literature-comparison period & 2022-06-01 to 2024-01-01 \\
+    Starting cash              & \$10{,}000 \\
+    Commission                 & 0 (cost-free) \\
+    Slippage                   & None \\
+    Position sizing            & Set by generated strategy (\texttt{order\_target\_percent} etc.) \\
+    Evaluation episodes        & 10 per stock (380 per model) \\
+    \bottomrule
+  \end{tabular}
+\end{table}
 
 % ── Bibliography ─────────────────────────────────────────────────────────────
 \bibliographystyle{IEEEtran}
